@@ -20,3 +20,11 @@ __attribute__((constructor)) static void pickDriver() {
   g_driverNote = std::string("Vulkan with the custom driver ") + lib;
   __android_log_print(ANDROID_LOG_INFO, "anno", "%s", g_driverNote.c_str());
 }
+#ifdef ANNO_DXVK
+// The one thing this DXVK build requires from its host: Vulkan's entry point, from the chosen custom driver or else the system's
+extern "C" __attribute__((visibility("default"))) void* frostpunk_dxvk_get_instance_proc_addr() {
+  if (const char* v = getenv("ANGLE_VK_GIPA")) return (void*)(uintptr_t)strtoull(v, nullptr, 16);  // set above for a custom driver
+  static void* f = [] { void* h = dlopen("libvulkan.so", RTLD_NOW); return h ? dlsym(h, "vkGetInstanceProcAddr") : nullptr; }();
+  return f;
+}
+#endif

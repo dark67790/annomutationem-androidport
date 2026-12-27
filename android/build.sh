@@ -36,6 +36,11 @@ if [ -f build/android/libmain_dxvk.so ] && [ -f android/dxvk/libdxvk_d3d11.so ];
   "$STRIP" -o $B/lib/arm64-v8a/libmain_dxvk.so build/android/libmain_dxvk.so
   cp android/dxvk/libdxvk_d3d11.so android/dxvk/libdxvk_dxgi.so $B/lib/arm64-v8a/
   LIBS="$LIBS lib/arm64-v8a/libmain_dxvk.so lib/arm64-v8a/libdxvk_d3d11.so lib/arm64-v8a/libdxvk_dxgi.so"
+  # libadrenotools' hooks for custom drivers (already there if the ANGLE renderer was packed)
+  for h in hook_impl main_hook file_redirect_hook gsl_alloc_hook; do
+    [ -f $B/lib/arm64-v8a/lib$h.so ] && continue
+    f=$(find build/android -name "lib$h.so" | head -1); "$STRIP" -o $B/lib/arm64-v8a/lib$h.so "$f"; LIBS="$LIBS lib/arm64-v8a/lib$h.so"
+  done
 fi
 cp $B/base.apk $B/u.apk
 (cd $B && jar uf u.apk -C dex classes.dex $LIBS)

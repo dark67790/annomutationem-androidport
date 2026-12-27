@@ -86,8 +86,6 @@ extern std::atomic<float> g_gameFps, g_gameMs;
 J(jfloat, nativeFps)(JNIEnv*, jclass) { return g_gameFps; }
 #ifdef ANNO_VULKAN
 extern std::string g_driverNote;
-#elif defined(ANNO_DXVK)
-static std::string g_driverNote = "Vulkan (DXVK)";
 #else
 static std::string g_driverNote = "OpenGL (device driver)";
 #endif

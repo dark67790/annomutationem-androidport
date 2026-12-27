@@ -5,7 +5,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
-#include <dlfcn.h>
 #include <mutex>
 #include <thread>
 
@@ -14,6 +13,9 @@ extern std::atomic<int> g_frames, g_hz; int game_fps(); void os_busy(int);
 std::atomic<float> g_gameFps{0}, g_gameMs{0}, g_msGame{0}, g_msDraw{0}, g_msGpu{0};
 std::atomic<int> g_far{0};  // draw distance, upscaler, gamma and HDR are not handled here yet
 void up_set(int) {} void up_adjust(int, int) {} void gfx_list() {}
+
+// Linked directly (not dlopen), so that DXVK finds our hook (android/vk_driver.cpp) when the libraries are loaded together
+extern "C" u32 D3D11CreateDevice(void*, u32, void*, u32, const u32*, u32, u32, void**, u32*, void**);
 
 enum { K_DEV, K_CTX, K_BUF, K_TEX, K_VIEW, K_STATE, K_CHILD, K_QUERY, K_FAC, K_ADA, K_OUT, K_DXDEV, K_SWAP, K_N };
 static u64* g_vt[K_N];
@@ -223,9 +225,7 @@ static void buildDxgi() {
 static void start() {
   static std::once_flag once; std::call_once(once, [] {
     setenv("DXVK_WSI_DRIVER", "Android", 1); setenv("DXVK_LOG_PATH", cfg.saveDir.c_str(), 0); setenv("DXVK_HUD", "devinfo,fps,frametimes", 0);
-    void* h = dlopen("libdxvk_d3d11.so", RTLD_NOW | RTLD_GLOBAL); if (!h) fatal("DXVK cannot be loaded: %s", dlerror());
-    auto create = (u32 (*)(void*, u32, void*, u32, const u32*, u32, u32, void**, u32*, void**))dlsym(h, "D3D11CreateDevice");
-    u32 want = 0xb000, got = 0, r = create ? create(nullptr, 1, nullptr, 0, &want, 1, 7, &g_dev, &got, &g_ctx) : 0x80004005;
+    u32 want = 0xb000, got = 0, r = D3D11CreateDevice(nullptr, 1, nullptr, 0, &want, 1, 7, &g_dev, &got, &g_ctx);
     if (r || !g_dev || !g_ctx) fatal("DXVK gave no Direct3D 11 device: %08x", r);
     for (int k = 0; k < K_N; k++) {
       int n = k == K_CTX ? 116 : k == K_DEV ? 44 : 24; g_vt[k] = new u64[n];
