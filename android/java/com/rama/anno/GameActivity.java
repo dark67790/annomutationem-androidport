@@ -41,7 +41,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             android.system.Os.setenv("ANNO_DRIVER_DIR", d == null ? "" : d.dir.getPath() + "/", true);
             android.system.Os.setenv("ANNO_DRIVER_LIB", d == null ? "" : d.lib, true);
         } catch (android.system.ErrnoException ignored) { }
-        loaded = vk ? "main_vk" : "main";
+        loaded = !vk ? "main" : Drivers.dxvk(c) ? "main_dxvk" : "main_vk";
         System.loadLibrary(loaded);
     }
     static native String nativeRenderer();

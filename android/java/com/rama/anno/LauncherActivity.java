@@ -176,7 +176,7 @@ public final class LauncherActivity extends Activity {
         hdr.setText("HDR: " + (set.hdr() == 1 ? "On (the game's own look: deep shadows, strong colour)" : "Off (plain look, brighter shadows, softer colour)"));
         gam.setText(String.format(java.util.Locale.US, "Gamma: %.2f (more is brighter in the dark parts, 1.00 is the game's own)", set.gamma() / 100f));
         boolean hasVk = Drivers.vulkan(this); Drivers.Driver dv = Drivers.find(this, set.driver());
-        rend.setText("Renderer: " + (!hasVk ? "OpenGL (no Vulkan in this build)" : set.renderer().equals("vk") ? "Vulkan (ANGLE)" : "OpenGL (the device's own driver)"));
+        rend.setText("Renderer: " + (!hasVk ? "OpenGL (no Vulkan in this build)" : set.renderer().equals("vk") ? (Drivers.dxvk(this) ? "Vulkan (DXVK)" : "Vulkan (ANGLE)") : "OpenGL (the device's own driver)"));
         drv.setText("Vulkan driver: " + (dv == null ? "System" : dv.name + (dv.about.isEmpty() ? "" : " (" + dv.about + ")")));
         delDrv.setText(dv == null ? "Delete the selected driver (none chosen)" : "Delete the driver " + dv.name); delDrv.setEnabled(dv != null);
         ask.setText("Ask for the renderer at start: " + (set.askRenderer() ? "On" : "Off"));

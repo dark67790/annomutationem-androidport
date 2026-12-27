@@ -17,7 +17,8 @@ final class Drivers {
     static File root(Context c) { File d = new File(c.getFilesDir(), "drivers"); d.mkdirs(); return d; }
 
     /** whether this APK has the Vulkan renderer in it */
-    static boolean vulkan(Context c) { return new File(c.getApplicationInfo().nativeLibraryDir, "libmain_vk.so").exists(); }
+    static boolean vulkan(Context c) { return dxvk(c) || new File(c.getApplicationInfo().nativeLibraryDir, "libmain_vk.so").exists(); }
+    static boolean dxvk(Context c) { return new File(c.getApplicationInfo().nativeLibraryDir, "libmain_dxvk.so").exists(); }
 
     static List<Driver> list(Context c) {
         List<Driver> r = new ArrayList<>();

@@ -86,6 +86,8 @@ extern std::atomic<float> g_gameFps, g_gameMs;
 J(jfloat, nativeFps)(JNIEnv*, jclass) { return g_gameFps; }
 #ifdef ANNO_VULKAN
 extern std::string g_driverNote;
+#elif defined(ANNO_DXVK)
+static std::string g_driverNote = "Vulkan (DXVK)";
 #else
 static std::string g_driverNote = "OpenGL (device driver)";
 #endif
@@ -115,3 +117,7 @@ J(void, nativeStart)(JNIEnv* e, jclass, jstring game, jstring save, jstring cach
   static bool once; if (once) return; once = true; { extern int g_dispW, g_dispH; int r = getenv("ANNO_RES") ? atoi(getenv("ANNO_RES")) : 0; if (r >= 480 && r <= 1080) { g_dispH = r; g_dispW = r * 16 / 9; } } cfg.gameDir = str(e, game); cfg.saveDir = str(e, save); g_cacheDir = str(e, cache); std::string lg = str(e, log), old = lg + ".old"; rename(lg.c_str(), old.c_str()); if (!freopen(lg.c_str(), "w", stderr)) __android_log_print(ANDROID_LOG_WARN, "anno", "no log file"); setenv("STAMP", "1", 1); { std::string q = lg.substr(0, lg.rfind('/')) + "/second.txt"; if (!access(q.c_str(), F_OK)) setenv("SECLOG", q.c_str(), 1); }  /* test aid: the second screen's state, when that file exists */ g_listFile = lg.substr(0, lg.rfind('/')) + "/list"; g_quiet = !access((lg.substr(0, lg.rfind('/')) + "/quiet").c_str(), F_OK);
   pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 16 << 20); pthread_t t; pthread_create(&t, &a, [](void*) -> void* { os_start(); rlog("memory order level %d", host_tso()); if (!guest_start(cfg.gameDir)) fatal("the game files cannot be read"); os_exit(guest_main()); return nullptr; }, nullptr); pthread_setname_np(t, "game"); pthread_attr_destroy(&a);
 }
+#ifdef ANNO_DXVK
+// The window for DXVK: waits while there is none or the game is paused. gen changes when the window or its size does. The caller releases it.
+ANativeWindow* host_window(u32& gen) { std::unique_lock<std::mutex> l(g_wm); g_wc.wait(l, [] { return g_want && !g_paused; }); gen = g_gen; ANativeWindow_acquire(g_want); return g_want; }
+#endif
