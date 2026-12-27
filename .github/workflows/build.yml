@@ -37,3 +37,31 @@ jobs:
           name: anno-apk
           path: dist/anno-port.apk
           if-no-files-found: error
+
+  # Fetches and checks DXVK only. It does not add DXVK to the game yet.
+  dxvk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the Frostpunk 0.2-dev APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download 0.2-dev -R phys-winner/pc_decomp_frstp -p '*.apk' -p '*.sha256'
+          sha256sum *.apk
+          cat *.sha256
+
+      - name: Extract and check DXVK
+        run: |
+          unzip -l *.apk 'lib/arm64-v8a/*'
+          mkdir dxvk
+          unzip -j *.apk 'lib/arm64-v8a/libdxvk*' -d dxvk
+          for f in dxvk/*.so; do
+            echo "== $f"
+            readelf --dyn-syms -W "$f" | grep -E ' (D3D11CreateDevice|CreateDXGIFactory)' || echo "no D3D11/DXGI entry points"
+          done
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: frostpunk-dxvk
+          path: dxvk/
+          if-no-files-found: error
