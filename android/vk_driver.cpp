@@ -5,12 +5,16 @@
 #include <adrenotools/driver.h>
 #include <android/log.h>
 #include <dlfcn.h>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 
 std::string g_driverNote = "Vulkan (system driver)";
-__attribute__((constructor)) static void pickDriver() {
+#ifndef ANNO_DXVK
+__attribute__((constructor))  // the DXVK build calls it later, from the hook below
+#endif
+static void pickDriver() {
   const char* dir = getenv("ANNO_DRIVER_DIR"); const char* lib = getenv("ANNO_DRIVER_LIB"); const char* hooks = getenv("ANNO_NATIVE_DIR");
   if (!dir || !*dir || !lib || !*lib || !hooks) return;
   void* h = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM, nullptr, (std::string(hooks) + "/").c_str(), dir, lib, nullptr, nullptr);
@@ -21,10 +25,19 @@ __attribute__((constructor)) static void pickDriver() {
   __android_log_print(ANDROID_LOG_INFO, "anno", "%s", g_driverNote.c_str());
 }
 #ifdef ANNO_DXVK
-// The one thing this DXVK build requires from its host: Vulkan's entry point, from the chosen custom driver or else the system's
+#include <unistd.h>
+void rlog(const char* fmt, ...);
+// The one thing this DXVK build requires from its host: Vulkan's entry point, from the chosen custom driver or else the system's.
+// The driver is picked here and not at load time, when adrenotools may not have set itself up yet.
 extern "C" __attribute__((visibility("default"))) void* frostpunk_dxvk_get_instance_proc_addr() {
-  if (const char* v = getenv("ANGLE_VK_GIPA")) return (void*)(uintptr_t)strtoull(v, nullptr, 16);  // set above for a custom driver
-  static void* f = [] { void* h = dlopen("libvulkan.so", RTLD_NOW); return h ? dlsym(h, "vkGetInstanceProcAddr") : nullptr; }();
+  static void* f = [] {
+    pickDriver();
+    const char* dir = getenv("ANNO_DRIVER_DIR"); const char* lib = getenv("ANNO_DRIVER_LIB");
+    if (dir && lib && *lib) rlog("driver file %s%s: %s", dir, lib, access((std::string(dir) + lib).c_str(), R_OK) ? "MISSING" : "found");
+    rlog("driver: %s", g_driverNote.c_str());
+    if (const char* v = getenv("ANGLE_VK_GIPA")) return (void*)(uintptr_t)strtoull(v, nullptr, 16);  // set by pickDriver for a custom driver
+    void* h = dlopen("libvulkan.so", RTLD_NOW); return h ? dlsym(h, "vkGetInstanceProcAddr") : nullptr;
+  }();
   return f;
 }
 #endif
