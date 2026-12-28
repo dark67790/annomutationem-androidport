@@ -27,9 +27,9 @@ static void pickDriver() {
 #ifdef ANNO_DXVK
 #include <unistd.h>
 void rlog(const char* fmt, ...);
-// The one thing this DXVK build requires from its host: Vulkan's entry point, from the chosen custom driver or else the system's.
+// Vulkan's entry point for DXVK, from the chosen custom driver or else the system's.
 // The driver is picked here and not at load time, when adrenotools may not have set itself up yet.
-extern "C" __attribute__((visibility("default"))) void* frostpunk_dxvk_get_instance_proc_addr() {
+static void* driverEntry() {
   static void* f = [] {
     pickDriver();
     const char* dir = getenv("ANNO_DRIVER_DIR"); const char* lib = getenv("ANNO_DRIVER_LIB");
@@ -40,4 +40,11 @@ extern "C" __attribute__((visibility("default"))) void* frostpunk_dxvk_get_insta
   }();
   return f;
 }
+// DXVK 1.9.2 (libhp_dxvk_192) imports this one Vulkan function; ours comes first when the libraries are linked, so it lands here
+extern "C" __attribute__((visibility("default"))) void* vkGetInstanceProcAddr(void* instance, const char* name) {
+  auto f = (void* (*)(void*, const char*))driverEntry();
+  return f ? f(instance, name) : nullptr;
+}
+// The 2.4.1 build from the Frostpunk port asks for the entry point by this name instead
+extern "C" __attribute__((visibility("default"))) void* frostpunk_dxvk_get_instance_proc_addr() { return driverEntry(); }
 #endif
