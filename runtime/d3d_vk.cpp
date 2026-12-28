@@ -9,6 +9,7 @@
 #include <thread>
 
 ANativeWindow* host_window(u32& gen);  // host_android.cpp
+extern std::string g_cacheDir;  // os_android.cpp
 extern std::atomic<int> g_frames, g_hz; int game_fps(); void os_busy(int);
 std::atomic<float> g_gameFps{0}, g_gameMs{0}, g_msGame{0}, g_msDraw{0}, g_msGpu{0};
 std::atomic<int> g_far{0};  // draw distance, upscaler, gamma and HDR are not handled here yet
@@ -224,7 +225,10 @@ static void buildDxgi() {
 
 static void start() {
   static std::once_flag once; std::call_once(once, [] {
-    setenv("DXVK_WSI_DRIVER", "Android", 1); setenv("DXVK_LOG_PATH", cfg.saveDir.c_str(), 0); setenv("DXVK_HUD", "devinfo,fps,frametimes", 0);
+    setenv("DXVK_WSI_DRIVER", "Android", 1); setenv("DXVK_LOG_PATH", cfg.saveDir.c_str(), 0);
+    if (!g_cacheDir.empty()) { setenv("DXVK_STATE_CACHE_PATH", g_cacheDir.c_str(), 0); setenv("MESA_SHADER_CACHE_DIR", g_cacheDir.c_str(), 0); }  // keep compiled shaders between launches
+    // Experiment: the translated game writes mapped buffers with ordered stores, which may be slow on uncached memory
+    setenv("DXVK_CONFIG", "d3d11.cachedDynamicResources = a", 0);
     u32 want = 0xb000, got = 0, r = D3D11CreateDevice(nullptr, 1, nullptr, 0, &want, 1, 7, &g_dev, &got, &g_ctx);
     if (r || !g_dev || !g_ctx) fatal("DXVK gave no Direct3D 11 device: %08x", r);
     for (int k = 0; k < K_N; k++) {

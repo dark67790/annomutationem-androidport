@@ -41,6 +41,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             android.system.Os.setenv("ANNO_DRIVER_DIR", d == null ? "" : d.dir.getPath() + "/", true);
             android.system.Os.setenv("ANNO_DRIVER_LIB", d == null ? "" : d.lib, true);
         } catch (android.system.ErrnoException ignored) { }
+        // DXVK draws its own counter (with graphics chip load) when "Show frame rate" is on at launch
+        if (vk && Drivers.dxvk(c) && set.get("fps", "off").equals("on")) try { android.system.Os.setenv("DXVK_HUD", "fps,gpuload", true); } catch (android.system.ErrnoException ignored) { }
         loaded = !vk ? "main" : Drivers.dxvk(c) ? "main_dxvk" : "main_vk";
         System.loadLibrary(loaded);
     }
@@ -101,7 +103,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xff000000);
-        screen = new SurfaceView(this);
+        screen = new SurfaceView(this) {
+            @Override protected void onMeasure(int ws, int hs) {  // DXVK fills its window, so keep the window itself 16:9
+                int w = MeasureSpec.getSize(ws), h = MeasureSpec.getSize(hs);
+                if ("main_dxvk".equals(loaded)) { if (w * 9 > h * 16) w = h * 16 / 9; else h = w * 9 / 16; }
+                setMeasuredDimension(w, h);
+            }
+        };
         screen.setFocusable(true); screen.setFocusableInTouchMode(true); screen.setDefaultFocusHighlightEnabled(false);
         screen.getHolder().addCallback(this);
         root.addView(screen, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
@@ -161,7 +169,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             boolean t = nativeTyping();
             if (t && !typing && menu == null) askName();
             typing = t;
-            fps.setVisibility(set.get("fps", "off").equals("on") ? View.VISIBLE : View.GONE);
+            fps.setVisibility(set.get("fps", "off").equals("on") && !"main_dxvk".equals(loaded) ? View.VISIBLE : View.GONE);
             float[] ms = nativeTimes();
             int hz = Math.round(getWindowManager().getDefaultDisplay().getRefreshRate());
             if (hz != hzSeen) { hzSeen = hz; nativeOptions(options()); }  // the screen switched to the rate asked for
