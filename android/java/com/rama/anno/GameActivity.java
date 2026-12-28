@@ -41,8 +41,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             android.system.Os.setenv("ANNO_DRIVER_DIR", d == null ? "" : d.dir.getPath() + "/", true);
             android.system.Os.setenv("ANNO_DRIVER_LIB", d == null ? "" : d.lib, true);
         } catch (android.system.ErrnoException ignored) { }
-        // DXVK draws its own counter (with graphics chip load) when "Show frame rate" is on at launch
-        if (vk && Drivers.dxvk(c) && set.get("fps", "off").equals("on")) try { android.system.Os.setenv("DXVK_HUD", "fps,gpuload", true); } catch (android.system.ErrnoException ignored) { }
         loaded = !vk ? "main" : Drivers.dxvk(c) ? "main_dxvk" : "main_vk";
         System.loadLibrary(loaded);
     }
@@ -169,11 +167,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             boolean t = nativeTyping();
             if (t && !typing && menu == null) askName();
             typing = t;
-            fps.setVisibility(set.get("fps", "off").equals("on") && !"main_dxvk".equals(loaded) ? View.VISIBLE : View.GONE);
-            float[] ms = nativeTimes();
-            int hz = Math.round(getWindowManager().getDefaultDisplay().getRefreshRate());
-            if (hz != hzSeen) { hzSeen = hz; nativeOptions(options()); }  // the screen switched to the rate asked for
-            fps.setText(String.format(java.util.Locale.US, "%.1f fps (cap %d, screen %d Hz)  slowest %.0f ms  game %.1f  draw %.1f  gpu %.1f ms", nativeFps(), set.cap(), hz, nativeWorst(), ms[0], ms[1], ms[2]) + "\n" + nativeRenderer());
+            fps.setVisibility(set.get("fps", "off").equals("on") ? View.VISIBLE : View.GONE);
+            fps.setText(String.format(java.util.Locale.US, "%.0f FPS", nativeFps()));
             ui.postDelayed(this, 500);
         }
     };

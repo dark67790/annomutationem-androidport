@@ -71,6 +71,10 @@ public final class LauncherActivity extends Activity {
         l.addView(res = Ui.button(this, "", false, v -> { set.set("res", set.res() == 1080 ? "900" : set.res() == 900 ? "720" : "1080"); refresh(); }));
         l.addView(up = Ui.button(this, "", false, v -> { set.set("up", "" + (set.up() + 1) % 3); refresh(); }));
         l.addView(far = Ui.button(this, "", false, v -> { set.set("far", "" + (set.far() + 1) % 3); refresh(); }));
+        android.widget.Button counter = Ui.button(this, "", false, null);
+        Runnable label = () -> counter.setText("Show frame rate: " + (set.get("fps", "off").equals("on") ? "On" : "Off"));
+        counter.setOnClickListener(v -> { set.set("fps", set.get("fps", "off").equals("on") ? "off" : "on"); label.run(); });
+        label.run(); l.addView(counter);
         TextView pic = Ui.text(this, "Picture", 20, Ui.TEXT); pic.setPadding(0, Ui.dp(this, 26), 0, 0); l.addView(pic);
         l.addView(hdr = Ui.button(this, "", false, v -> { set.set("hdr", set.hdr() == 1 ? "0" : "1"); refresh(); }));
         l.addView(gam = Ui.button(this, "", false, v -> { int[] g = Settings.GAMMAS; int i = 0; while (i < g.length && g[i] != set.gamma()) i++; set.set("gamma", "" + g[(i + 1) % g.length]); refresh(); }));

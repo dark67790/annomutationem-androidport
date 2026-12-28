@@ -2,6 +2,7 @@
 // Device objects are DXVK's own, behind a wrapper the game can call. DXGI is ours, as in d3d.cpp; only the screen uses DXVK's.
 #include "rt.h"
 #include <android/native_window.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -12,8 +13,10 @@ ANativeWindow* host_window(u32& gen);  // host_android.cpp
 extern std::string g_cacheDir;  // os_android.cpp
 extern std::atomic<int> g_frames, g_hz; int game_fps(); void os_busy(int);
 std::atomic<float> g_gameFps{0}, g_gameMs{0}, g_msGame{0}, g_msDraw{0}, g_msGpu{0};
-std::atomic<int> g_far{0};  // draw distance, upscaler, gamma and HDR are not handled here yet
-void up_set(int) {} void up_adjust(int, int) {} void gfx_list() {}
+std::atomic<int> g_far{0};  // draw distance is not handled here yet
+static std::atomic<int> g_gamma{100}, g_hdr{1};
+void up_set(int) {} void gfx_list() {}  // the upscaler has no effect in this game
+void up_adjust(int gamma, int hdr) { g_gamma = std::max(50, std::min(250, gamma)); g_hdr = hdr ? 1 : 0; rlog("gamma %d, hdr %d", (int)g_gamma, (int)g_hdr); }
 
 // Linked directly (not dlopen), so that DXVK finds our hook (android/vk_driver.cpp) when the libraries are loaded together
 extern "C" u32 D3D11CreateDevice(void*, u32, void*, u32, const u32*, u32, u32, void**, u32*, void**);
@@ -25,6 +28,7 @@ struct Guid { u32 a; u16 b, c; u8 d[8]; };
 static std::mutex g_om; static std::unordered_map<void*, Obj*> g_objs;
 static void *g_dev, *g_ctx, *g_back, *g_sc; static u64 g_devW, g_ctxW, g_wnd; static u32 g_bw = 1280, g_bh = 720, g_fmt = 28, g_scGen;
 static Obj g_fac, g_ada, g_out, g_dxdev, g_swap;
+static void *g_vs, *g_ps, *g_srv, *g_def; static int g_psKey = -1;  // the picture filter
 
 static u64 wrap(void* real, int kind) {  // one wrapper per DXVK object, so that the same object always looks the same
   if (!real) return 0;
@@ -152,7 +156,8 @@ static void buildContext() {
 // ---- screen. The game draws into a texture of ours, copied to DXVK's swap chain at present, so that the window may come and go (folding, app switching).
 static void backBuffer(u32 w, u32 h, u32 fmt) {
   if (w) g_bw = w; if (h) g_bh = h; if (fmt) g_fmt = fmt;
-  if (g_back) vc(g_back, 2);
+  if (g_srv) vc(g_srv, 2);
+  g_srv = nullptr; if (g_back) vc(g_back, 2);
   g_back = nullptr; u32 d[11] = {g_bw, g_bh, 1, 1, g_fmt, 1, 0, 0, 0x28, 0, 0};
   u32 r = vc(g_dev, 5, d, (void*)nullptr, &g_back); rlog("back buffer %ux%u format %u: %08x", g_bw, g_bh, g_fmt, r);
   g_scGen = 0;
@@ -173,6 +178,68 @@ static void realSwap() {
   }
   ANativeWindow_release(w);
 }
+// ---- Gamma, and the plain look for "HDR off": the same sums as upscale.cpp, as a full-screen pass.
+// There is no shader compiler in the app, so the two small shaders are assembled here (shader model 5).
+using Tok = std::vector<u32>;
+static u32 bits(float f) { u32 u; memcpy(&u, &f, 4); return u; }
+static void add(Tok& t, std::initializer_list<u32> v) { t.insert(t.end(), v); }
+static void imm(Tok& t, float x, float y, float z, float w = 0) { add(t, {0x4002, bits(x), bits(y), bits(z), bits(w)}); }
+static Tok sig(const char* name, u32 sys, u32 type, u32 masks) { Tok t = {1, 8, 32, 0, sys, type, 0, masks, 0, 0, 0, 0}; memcpy(&t[8], name, strlen(name)); return t; }
+static Tok container(u32 version, const Tok& in, const Tok& out, const Tok& code) {
+  Tok body = {version, (u32)code.size() + 2}; body.insert(body.end(), code.begin(), code.end());
+  Tok d = {0x43425844, 0, 0, 0, 0, 1, 0, 3, 0, 0, 0};  // "DXBC", no checksum, size, three chunks
+  const Tok* c[3] = {&in, &out, &body}; const u32 tag[3] = {0x4E475349, 0x4E47534F, 0x58454853};  // ISGN OSGN SHEX
+  for (int i = 0; i < 3; i++) { d[8 + i] = (u32)d.size() * 4; add(d, {tag[i], (u32)c[i]->size() * 4}); d.insert(d.end(), c[i]->begin(), c[i]->end()); }
+  d[6] = (u32)d.size() * 4; return d;
+}
+static Tok vertexShader() {  // one clockwise triangle over the whole screen
+  Tok t = {0x0100086a, 0x04000060, 0x00101012, 0, 6, 0x04000067, 0x001020f2, 0, 1, 0x02000068, 1};
+  add(t, {0x0a000020, 0x00100032, 0, 0x00101006, 0, 0x4002, 2, 1, 0, 0});  // ieq r0.xy, v0.xxxx, l(2, 1)
+  add(t, {0x0f000037, 0x00102032, 0, 0x00100046, 0}); imm(t, 3, 3, 0); imm(t, -1, -1, 0);  // movc o0.xy
+  add(t, {0x08000036, 0x001020c2, 0}); imm(t, 0, 0, 0, 1); add(t, {0x0100003e});
+  return container(0x00010050, sig("SV_VertexID", 6, 1, 0x0101), sig("SV_Position", 1, 3, 0x000f), t);
+}
+static Tok pixelShader(float power, bool plain) {
+  Tok t = {0x0100086a, 0x04001858, 0x00107000, 0, 0x5555, 0x04002064, 0x00101032, 0, 1, 0x03000065, 0x001020f2, 0, 0x02000068, 2};
+  add(t, {0x0500001b, 0x00100032, 1, 0x00101046, 0, 0x08000036, 0x001000c2, 1}); imm(t, 0, 0, 0);  // r1 = pixel position
+  add(t, {0x0700002d, 0x001000f2, 0, 0x00100e46, 1, 0x00107e46, 0});  // ld r0, r1, t0
+  auto unary = [&](u32 op) { add(t, {op, 0x00100072, 0, 0x00100246, 0}); };
+  auto with = [&](u32 op, float v) { unary(op); imm(t, v, v, v); };
+  auto power_ = [&](float p) { with(0x0a000034, 1e-6f); unary(0x0500002f); with(0x0a000038, p); unary(0x05000019); };  // max, log, mul, exp
+  auto oneMinus = [&] { unary(0x0f000032); imm(t, -1, -1, -1); imm(t, 1, 1, 1); };  // mad
+  power_(power); with(0x0a000033, 1);  // min
+  if (plain) {
+    oneMinus(); power_(1.45f); oneMinus();
+    add(t, {0x0a000010, 0x00100012, 1, 0x00100246, 0}); imm(t, 0.2126f, 0.7152f, 0.0722f);  // dp3: brightness
+    add(t, {0x0a000038, 0x00100012, 1, 0x00100006, 1}); imm(t, 0.15f, 0.15f, 0.15f);
+    add(t, {0x0c000032, 0x00100072, 0, 0x00100246, 0}); imm(t, 0.85f, 0.85f, 0.85f); add(t, {0x00100006, 1});  // a little less colour
+  }
+  add(t, {0x05000036, 0x00102072, 0, 0x00100246, 0, 0x05000036, 0x00102082, 0, 0x4001, bits(1), 0x0100003e});
+  return container(0x00000050, sig("SV_Position", 1, 3, 0x030f), sig("SV_Target", 0, 3, 0x000f), t);
+}
+static bool filtered(void* bb) {  // false: nothing to do (or it failed), copy the picture as it is
+  int gam = g_gamma, hdr = g_hdr, key = gam * 2 + hdr;
+  if (gam == 100 && hdr) return false;
+  if (!g_def) vc(g_dev, 27, 0u, &g_def);  // a deferred context, so that the game's own state is left alone
+  if (!g_vs) { Tok d = vertexShader(); vc(g_dev, 12, d.data(), (u64)d.size() * 4, (void*)nullptr, &g_vs); }
+  if (key != g_psKey) {
+    if (g_ps) vc(g_ps, 2);
+    g_ps = nullptr; g_psKey = key; Tok d = pixelShader(100.f / gam, !hdr);
+    u32 h = vc(g_dev, 15, d.data(), (u64)d.size() * 4, (void*)nullptr, &g_ps); rlog("picture filter, gamma %d hdr %d: %08x", gam, hdr, h);
+  }
+  if (!g_srv) vc(g_dev, 7, g_back, (void*)nullptr, &g_srv);
+  void* rtv = nullptr; vc(g_dev, 9, bb, (void*)nullptr, &rtv);
+  void* list = nullptr;
+  if (g_def && g_vs && g_ps && g_srv && rtv) {
+    float vp[6] = {0, 0, (float)g_bw, (float)g_bh, 0, 1};
+    vc<void>(g_def, 33, 1u, &rtv, (void*)nullptr); vc<void>(g_def, 44, 1u, vp); vc<void>(g_def, 24, 4u);
+    vc<void>(g_def, 11, g_vs, (void*)nullptr, 0u); vc<void>(g_def, 9, g_ps, (void*)nullptr, 0u); vc<void>(g_def, 8, 0u, 1u, &g_srv); vc<void>(g_def, 13, 3u, 0u);
+    vc(g_def, 114, 0, &list);
+  }
+  if (list) { vc<void>(g_ctx, 58, list, 1); vc(list, 2); }
+  if (rtv) vc(rtv, 2);
+  return list != nullptr;
+}
 static void pace() {  // frame rate cap, and the numbers for the frame counter
   using C = std::chrono::steady_clock; static C::time_point next, t0 = C::now(), last = t0; static int n; static double worst;
   auto now = C::now(); int cap = game_fps();
@@ -185,7 +252,8 @@ static u32 present(u64, u32, u32) {
   if (!g_sc || !g_back) return 0;
   static const Guid TEX2D{0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}};
   void* bb = nullptr; vc(g_sc, 9, 0u, &TEX2D, &bb); if (!bb) return 0;
-  vc<void>(g_ctx, 47, bb, g_back); vc(bb, 2);
+  if (!filtered(bb)) vc<void>(g_ctx, 47, bb, g_back);
+  vc(bb, 2);
   u32 h = vc(g_sc, 8, 1u, 0u); if ((i32)h < 0) { rlog("dxvk present: %08x", h); g_scGen = 0; }
   return 0;
 }
