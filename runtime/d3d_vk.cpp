@@ -21,6 +21,10 @@ void up_adjust(int gamma, int hdr) { g_gamma = std::max(50, std::min(250, gamma)
 // Linked directly (not dlopen), so that DXVK finds our hook (android/vk_driver.cpp) when the libraries are loaded together
 extern "C" u32 D3D11CreateDevice(void*, u32, void*, u32, const u32*, u32, u32, void**, u32*, void**);
 
+// DXVK 1.9.2 (libhp_dxvk_192) takes the window through its own table of functions, not the HWND: [0] version, [2] set the window.
+// Weak, as other DXVK builds have no such table.
+extern "C" __attribute__((weak)) void* const* hp_dxvk_get_backend();
+
 enum { K_DEV, K_CTX, K_BUF, K_TEX, K_VIEW, K_STATE, K_CHILD, K_QUERY, K_FAC, K_ADA, K_OUT, K_DXDEV, K_SWAP, K_N };
 static u64* g_vt[K_N];
 struct Obj { u64* vt; void* real; int kind; };  // the game holds a pointer to one of these
@@ -168,11 +172,16 @@ static void realSwap() {
     if (g_sc) { vc(g_sc, 2); g_sc = nullptr; vc<void>(g_ctx, 111); }
     static const Guid DEV{0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}}, ADA{0x2411e7e1, 0x12ac, 0x4ccf, {0xbd, 0x14, 0x97, 0x98, 0xe8, 0x53, 0x4d, 0xc0}},
       FAC2{0x50c83a1c, 0xe072, 0x4c48, {0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0}};
+    void* hwnd = w;
+    if (hp_dxvk_get_backend) {  // hand over the window; what comes back is the handle that build expects
+      hwnd = (void*)((u64 (*)(ANativeWindow*))hp_dxvk_get_backend()[2])(w);
+      rlog("dxvk %s: window handle %llx", (const char*)hp_dxvk_get_backend()[0], (unsigned long long)hwnd);
+    }
     void *dd = nullptr, *ad = nullptr, *fa = nullptr;
     vc(g_dev, 0, &DEV, &dd); if (dd) vc(dd, 6, &ADA, &ad); if (ad) vc(ad, 6, &FAC2, &fa);
     u32 fmt = g_fmt == 29 ? 28 : g_fmt == 91 ? 87 : g_fmt, d[12] = {g_bw, g_bh, fmt, 0, 1, 0, 0x20, 3, 0, 4, 0, 0};  // DXGI_SWAP_CHAIN_DESC1
-    u32 h = fa ? vc(fa, 15, g_dev, (void*)w, d, (void*)nullptr, (void*)nullptr, &g_sc) : 0x80004005;
-    rlog("dxvk swap chain: %08x", h);
+    u32 h = fa ? vc(fa, 15, g_dev, hwnd, d, (void*)nullptr, (void*)nullptr, &g_sc) : 0x80004005;
+    static int said; if (said < 8 || !h) { said++; rlog("dxvk swap chain: %08x", h); }
     for (void* p : {fa, ad, dd}) if (p) vc(p, 2);
     g_scGen = gen;
   }
