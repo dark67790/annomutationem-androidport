@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <dlfcn.h>
 #include <mutex>
 #include <thread>
 
@@ -24,6 +25,29 @@ extern "C" u32 D3D11CreateDevice(void*, u32, void*, u32, const u32*, u32, u32, v
 // DXVK 1.9.2 (libhp_dxvk_192) takes the window through its own table of functions, not the HWND: [0] version, [2] set the window.
 // Weak, as other DXVK builds have no such table.
 extern "C" __attribute__((weak)) void* const* hp_dxvk_get_backend();
+
+// DXVK 2.7.1 (from the Shadow of the Tomb Raider port) is handed Vulkan's entry point and a table of window functions, version 1.
+void* driverEntry();  // vk_driver.cpp
+static ANativeWindow* g_win;  // the window DXVK draws to; we hold a reference
+struct SottrHost {
+  u32 version, reserved; void* f08; void (*log)(const char*); ANativeWindow* (*window)(); void* (*monitor)(); void* f28;
+  void (*size)(int*, int*); void (*client)(int*, int*); int (*resize)(int, int); int (*mode)(void*, int*, int*); void* optional[5];
+};
+static_assert(sizeof(SottrHost) == 120, "the size DXVK copies");
+static void windowSize(int* w, int* h) { if (g_win) { *w = ANativeWindow_getWidth(g_win); *h = ANativeWindow_getHeight(g_win); } }
+static void registerHost() {
+  static const SottrHost host{1, 0, nullptr, [](const char* s) { rlog("%s", s); }, [] { return g_win; }, [] { return (void*)1; }, nullptr,
+    windowSize, windowSize, [](int, int) { return 1; }, [](void*, int* w, int* h) { windowSize(w, h); return 1; }, {}};
+  void* entry = driverEntry();
+  for (const char* lib : {"libdxvk_dxgi.so", "libdxvk_d3d11.so"}) {  // each has its own copy
+    void* h = dlopen(lib, RTLD_NOW);
+    auto setEntry = h ? (void (*)(void*))dlsym(h, "sottr_dxvk_set_instance_proc_addr") : nullptr;
+    auto setHost = h ? (void (*)(const SottrHost*))dlsym(h, "sottr_dxvk_register_host") : nullptr;
+    if (setEntry) setEntry(entry);
+    if (setHost) setHost(&host);
+    if (!setEntry || !setHost) rlog("%s has no host functions", lib);
+  }
+}
 
 enum { K_DEV, K_CTX, K_BUF, K_TEX, K_VIEW, K_STATE, K_CHILD, K_QUERY, K_FAC, K_ADA, K_OUT, K_DXDEV, K_SWAP, K_N };
 static u64* g_vt[K_N];
@@ -170,6 +194,8 @@ static void realSwap() {
   u32 gen; ANativeWindow* w = host_window(gen);  // waits while the game is in the background
   if (!g_sc || gen != g_scGen) {
     if (g_sc) { vc(g_sc, 2); g_sc = nullptr; vc<void>(g_ctx, 111); }
+    if (g_win) ANativeWindow_release(g_win);
+    ANativeWindow_acquire(w); g_win = w;
     static const Guid DEV{0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}}, ADA{0x2411e7e1, 0x12ac, 0x4ccf, {0xbd, 0x14, 0x97, 0x98, 0xe8, 0x53, 0x4d, 0xc0}},
       FAC2{0x50c83a1c, 0xe072, 0x4c48, {0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0}};
     void* hwnd = w;
@@ -306,6 +332,7 @@ static void start() {
     if (!g_cacheDir.empty()) { setenv("DXVK_STATE_CACHE_PATH", g_cacheDir.c_str(), 0); setenv("MESA_SHADER_CACHE_DIR", g_cacheDir.c_str(), 0); }  // keep compiled shaders between launches
     // Experiment: the translated game writes mapped buffers with ordered stores, which may be slow on uncached memory
     setenv("DXVK_CONFIG", "d3d11.cachedDynamicResources = a", 0);
+    registerHost();
     u32 want = 0xb000, got = 0, r = D3D11CreateDevice(nullptr, 1, nullptr, 0, &want, 1, 7, &g_dev, &got, &g_ctx);
     if (r || !g_dev || !g_ctx) fatal("DXVK gave no Direct3D 11 device: %08x", r);
     for (int k = 0; k < K_N; k++) {

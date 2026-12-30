@@ -29,7 +29,7 @@ static void pickDriver() {
 void rlog(const char* fmt, ...);
 // Vulkan's entry point for DXVK, from the chosen custom driver or else the system's.
 // The driver is picked here and not at load time, when adrenotools may not have set itself up yet.
-static void* driverEntry() {
+void* driverEntry() {
   static void* f = [] {
     pickDriver();
     const char* dir = getenv("ANNO_DRIVER_DIR"); const char* lib = getenv("ANNO_DRIVER_LIB");

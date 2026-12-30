@@ -32,10 +32,10 @@ if [ -f build/android/libmain_vk.so ]; then
   LIBS="$LIBS lib/arm64-v8a/libmain_vk.so lib/arm64-v8a/libEGL_angle.so lib/arm64-v8a/libGLESv2_angle.so lib/arm64-v8a/libhook_impl.so lib/arm64-v8a/libmain_hook.so lib/arm64-v8a/libfile_redirect_hook.so lib/arm64-v8a/libgsl_alloc_hook.so"
 fi
 # The DXVK renderer, when android/dxvk has the libraries
-if [ -f build/android/libmain_dxvk.so ] && [ -f android/dxvk/libhp_dxvk_192.so ]; then
+if [ -f build/android/libmain_dxvk.so ] && [ -f android/dxvk/libdxvk_d3d11.so ]; then
   "$STRIP" -o $B/lib/arm64-v8a/libmain_dxvk.so build/android/libmain_dxvk.so
-  cp android/dxvk/libhp_dxvk_192.so $B/lib/arm64-v8a/
-  LIBS="$LIBS lib/arm64-v8a/libmain_dxvk.so lib/arm64-v8a/libhp_dxvk_192.so"
+  cp android/dxvk/libdxvk_d3d11.so android/dxvk/libdxvk_dxgi.so $B/lib/arm64-v8a/
+  LIBS="$LIBS lib/arm64-v8a/libmain_dxvk.so lib/arm64-v8a/libdxvk_d3d11.so lib/arm64-v8a/libdxvk_dxgi.so"
   # libadrenotools' hooks for custom drivers (already there if the ANGLE renderer was packed)
   for h in hook_impl main_hook file_redirect_hook gsl_alloc_hook; do
     [ -f $B/lib/arm64-v8a/lib$h.so ] && continue
