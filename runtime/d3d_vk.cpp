@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <dirent.h>
+#include <unistd.h>
 #include <cstdlib>
 #include <dlfcn.h>
 #include <mutex>
@@ -254,12 +257,13 @@ static Tok pixelShader(float power, bool plain) {
 }
 static bool filtered(void* bb) {  // false: nothing to do (or it failed), copy the picture as it is
   int gam = g_gamma, hdr = g_hdr, key = gam * 2 + hdr;
-  if (gam == 100 && hdr) return false;
+  // Always needed: the OpenGL renderer shows the screen through one sRGB decode, and its look (gamma 1.00) is the one wanted here.
+  // Gamma 2.20 cancels that and shows the picture as the game wrote it.
   if (!g_def) vc(g_dev, 27, 0u, &g_def);  // a deferred context, so that the game's own state is left alone
   if (!g_vs) { Tok d = vertexShader(); vc(g_dev, 12, d.data(), (u64)d.size() * 4, (void*)nullptr, &g_vs); }
   if (key != g_psKey) {
     if (g_ps) vc(g_ps, 2);
-    g_ps = nullptr; g_psKey = key; Tok d = pixelShader(100.f / gam, !hdr);
+    g_ps = nullptr; g_psKey = key; Tok d = pixelShader(220.f / gam, !hdr);
     u32 h = vc(g_dev, 15, d.data(), (u64)d.size() * 4, (void*)nullptr, &g_ps); rlog("picture filter, gamma %d hdr %d: %08x", gam, hdr, h);
   }
   if (!g_srv) vc(g_dev, 7, g_back, (void*)nullptr, &g_srv);
@@ -271,9 +275,34 @@ static bool filtered(void* bb) {  // false: nothing to do (or it failed), copy t
     vc<void>(g_def, 11, g_vs, (void*)nullptr, 0u); vc<void>(g_def, 9, g_ps, (void*)nullptr, 0u); vc<void>(g_def, 8, 0u, 1u, &g_srv); vc<void>(g_def, 13, 3u, 0u);
     vc(g_def, 114, 0, &list);
   }
+  static bool told; if (!told) { told = true; rlog("picture filter %s", list ? "drawing" : "FAILED, showing the picture as it is"); }
   if (list) { vc<void>(g_ctx, 58, list, 1); vc(list, 2); }
   if (rtv) vc(rtv, 2);
   return list != nullptr;
+}
+// Every 10 s in log.txt: the frame rate and the busiest threads (100% = one whole core)
+static void report() {
+  static std::unordered_map<int, unsigned long> last; static auto t0 = std::chrono::steady_clock::now(); static int frames; frames++;
+  double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); if (s < 10) return;
+  std::vector<std::pair<int, std::string>> top;
+  if (DIR* d = opendir("/proc/self/task")) {
+    while (dirent* e = readdir(d)) {
+      int tid = atoi(e->d_name); if (!tid) continue;
+      char path[64], buf[512]; snprintf(path, sizeof path, "/proc/self/task/%d/stat", tid);
+      FILE* f = fopen(path, "r"); if (!f) continue;
+      size_t n = fread(buf, 1, sizeof buf - 1, f); fclose(f); buf[n] = 0;
+      char *a = strchr(buf, '('), *b = strrchr(buf, ')'); if (!a || !b) continue;
+      unsigned long user = 0, sys = 0; sscanf(b + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &user, &sys);
+      auto was = last.find(tid);
+      if (was != last.end()) top.push_back({(int)((user + sys - was->second) * 100.0 / sysconf(_SC_CLK_TCK) / s), std::string(a + 1, b) + (tid == gettid() ? " (draws)" : "")});
+      last[tid] = user + sys;
+    }
+    closedir(d);
+  }
+  std::sort(top.rbegin(), top.rend());
+  std::string line; for (size_t i = 0; i < top.size() && i < 5; i++) line += ", " + top[i].second + " " + std::to_string(top[i].first) + "%";
+  if (!top.empty()) rlog("perf: %.1f fps%s", frames / s, line.c_str());
+  frames = 0; t0 = std::chrono::steady_clock::now();
 }
 static void pace() {  // frame rate cap, and the numbers for the frame counter
   using C = std::chrono::steady_clock; static C::time_point next, t0 = C::now(), last = t0; static int n; static double worst;
@@ -283,7 +312,7 @@ static void pace() {  // frame rate cap, and the numbers for the frame counter
   double all = std::chrono::duration<double>(now - t0).count(); if (all >= 0.5) { g_gameFps = (float)(n / all); g_gameMs = (float)worst; n = 0; worst = 0; t0 = now; }
 }
 static u32 present(u64, u32, u32) {
-  pace(); os_busy(0); g_frames++; realSwap();
+  pace(); report(); os_busy(0); g_frames++; realSwap();
   if (!g_sc || !g_back) return 0;
   static const Guid TEX2D{0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}};
   void* bb = nullptr; vc(g_sc, 9, 0u, &TEX2D, &bb); if (!bb) return 0;

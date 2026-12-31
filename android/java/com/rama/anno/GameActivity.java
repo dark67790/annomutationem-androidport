@@ -323,7 +323,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         choice(l, "FPS cap", "cap", new String[]{"60", "90", "120", "30", "40", "45"}, new String[]{"60", "90", "120", "30", "40", "45"});
         choice(l, "Upscaler", "up", new String[]{"1", "2", "0"}, new String[]{"FSR", "SGSR", "Off"});
         choice(l, "HDR", "hdr", new String[]{"1", "0"}, new String[]{"On (the game's look)", "Off (brighter shadows)"});
-        String[] gv = {"100", "110", "120", "135", "150", "175", "200", "80", "90"}, gn = new String[gv.length];
+        String[] gv = {"100", "110", "120", "135", "150", "175", "200", "220", "80", "90"}, gn = new String[gv.length];
         for (int i = 0; i < gv.length; i++) gn[i] = String.format(java.util.Locale.US, "%.2f", Integer.parseInt(gv[i]) / 100f);
         choice(l, "Gamma", "gamma", gv, gn);
         choice(l, "Draw distance", "far", new String[]{"1", "2", "0"}, new String[]{"Medium", "Near", "Far"});

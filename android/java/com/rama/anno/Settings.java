@@ -55,7 +55,7 @@ final class Settings {
     int gamma() { try { return Integer.parseInt(get("gamma", "100")); } catch (NumberFormatException e) { return 100; } }
     /** 1 the game's HDR look (deep shadows, strong colour), 0 a plain look with lifted shadows */
     int hdr() { return get("hdr", "1").equals("0") ? 0 : 1; }
-    static final int[] GAMMAS = {100, 110, 120, 135, 150, 175, 200, 80, 90};
+    static final int[] GAMMAS = {100, 110, 120, 135, 150, 175, 200, 220, 80, 90};
     String options() { return "cap " + cap() + " up " + up() + " far " + far() + " gam " + gamma() + " hdr " + hdr(); }
     static final String[] UP_N = {"Off", "FSR", "SGSR"}, FAR_N = {"Far", "Medium", "Near"};
     String game() { return get("game", ""); }

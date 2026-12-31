@@ -91,7 +91,7 @@ static std::string describe(Rec* r) {
 void seh_raise(u32 code, u32 flags, u32 n, const u64* a) {
   Context cx; capture(&cx); Rec r{}; r.code = code; r.flags = flags & EF_NONCONT; r.addr = cx.rip; r.n = a ? std::min(n, 15u) : 0; for (u32 i = 0; i < r.n; i++) r.info[i] = a[i];
   if (code == 0x406D1388) return;  // names a thread for a debugger
-  if (raised++ < 20 || cfg.trace) rlog("exception %s", describe(&r).c_str());
+  if (int n = raised++; n < 20 || n % 200 == 0 || cfg.trace) rlog("exception %s (number %d)", describe(&r).c_str(), n + 1);  // later ones: now and then, to see if they go on
   Context c = cx; Disp d{}; u64 h; d.cx = &c;
   for (int i = 0; i < 100000; i++) {
     if (!step(1, &c, &d, h)) break; if (!h) continue;
