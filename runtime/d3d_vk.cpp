@@ -312,7 +312,7 @@ static void pace() {  // frame rate cap, and the numbers for the frame counter
   double all = std::chrono::duration<double>(now - t0).count(); if (all >= 0.5) { g_gameFps = (float)(n / all); g_gameMs = (float)worst; n = 0; worst = 0; t0 = now; }
 }
 static u32 present(u64, u32, u32) {
-  pace(); report(); os_busy(0); g_frames++; realSwap();
+  pace(); report(); os_busy(0); os_busy(1);  /* this thread is the drawing thread too: (1) sends the performance hints */ g_frames++; realSwap();
   if (!g_sc || !g_back) return 0;
   static const Guid TEX2D{0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}};
   void* bb = nullptr; vc(g_sc, 9, 0u, &TEX2D, &bb); if (!bb) return 0;

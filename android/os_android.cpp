@@ -34,12 +34,31 @@ static long futex(void* a, int op, u32 v, const timespec* t) { return syscall(SY
 bool os_wait(std::atomic<u32>* a, u32 e, u32 ms) { timespec t{(time_t)(ms / 1000), (long)(ms % 1000) * 1000000}; return !(futex(a, FUTEX_WAIT, e, ms == ~0u ? nullptr : &t) && errno == ETIMEDOUT); }
 void os_wake(std::atomic<u32>* a, bool all) { futex(a, FUTEX_WAKE, all ? INT_MAX : 1, nullptr); }
 void os_sleep(u32 ms) { if (!ms) { sched_yield(); return; } timespec t{(time_t)(ms / 1000), (long)(ms % 1000) * 1000000}; while (nanosleep(&t, &t) && errno == EINTR) {} }
-void os_yield() { sched_yield(); }
+// Sleep(0) and SwitchToThread in a tight loop keep a core at full clock and heat the phone: after many in a row, rest a moment
+void os_yield() {
+  static thread_local timespec last; static thread_local int n; timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
+  if ((now.tv_sec - last.tv_sec) * 1000000000ll + (now.tv_nsec - last.tv_nsec) > 200000) n = 0;
+  if (++n < 32) sched_yield(); else { timespec rest{0, 100000}; nanosleep(&rest, nullptr); }
+  clock_gettime(CLOCK_MONOTONIC, &last);
+}
 u64 os_nanos() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (u64)t.tv_sec * 1000000000 + (u64)t.tv_nsec; }
 static u64 winTime(const timespec& t) { return ((u64)t.tv_sec + 11644473600ull) * 10000000 + (u64)t.tv_nsec / 100; }
 u64 os_filetime() { timespec t; clock_gettime(CLOCK_REALTIME, &t); return winTime(t); }
 int os_bias() { time_t t = time(nullptr); tm l; localtime_r(&t, &l); return -(int)(l.tm_gmtoff / 60); }
-int os_cpus() { static int n = (int)std::clamp<long>(sysconf(_SC_NPROCESSORS_CONF), 1, 8); return n; }
+// The core count the game is told: only the faster ones. With the little cores counted too, it starts workers for them and the rest wait.
+int os_cpus() {
+  static int told = [] {
+    int all = (int)std::clamp<long>(sysconf(_SC_NPROCESSORS_CONF), 1, 16); long speed[16] = {}, low = 0;
+    for (int i = 0; i < all; i++) {
+      char path[80]; snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+      if (FILE* f = fopen(path, "r")) { if (fscanf(f, "%ld", &speed[i]) != 1) speed[i] = 0; fclose(f); }
+      if (speed[i] && (!low || speed[i] < low)) low = speed[i];
+    }
+    int fast = 0; for (int i = 0; i < all; i++) if (speed[i] > low) fast++;
+    int n = std::min(fast >= 4 ? fast : all, 8); rlog("cores: %d, the game is told %d", all, n); return n;
+  }();
+  return told;
+}
 u64 os_memory(u64& av) { struct sysinfo s; sysinfo(&s); av = (u64)s.freeram * s.mem_unit; if (FILE* f = fopen("/proc/meminfo", "r")) { char b[128]; while (fgets(b, 128, f)) { unsigned long long k; if (sscanf(b, "MemAvailable: %llu", &k) == 1) av = k << 10; } fclose(f); } return (u64)s.totalram * s.mem_unit; }
 void os_random(void* p, size_t n) { arc4random_buf(p, n); }
 void os_exit(int c) { rlog("exit %d", c); _exit(c); }
@@ -82,7 +101,7 @@ void os_busy(int who) {
   struct Hint { void* (*create)(void*, const int32_t*, size_t, int64_t) = nullptr; int (*target)(void*, int64_t) = nullptr; int (*report)(void*, int64_t) = nullptr; void (*close)(void*) = nullptr; void* man = nullptr; void* s = nullptr; int of = 0; i64 aim = 0; }; static Hint h; static bool once;
   if (!once) { once = true; void* l = dlopen("libandroid.so", RTLD_NOW); auto g = l ? (void* (*)())dlsym(l, "APerformanceHint_getManager") : nullptr; if (g) { h.create = (decltype(h.create))dlsym(l, "APerformanceHint_createSession"); h.target = (decltype(h.target))dlsym(l, "APerformanceHint_updateTargetWorkDuration"); h.report = (decltype(h.report))dlsym(l, "APerformanceHint_reportActualWorkDuration"); h.close = (decltype(h.close))dlsym(l, "APerformanceHint_closeSession"); if (h.create && h.target && h.report && h.close) h.man = g(); } rlog("performance hints: %s", h.man ? "yes" : "no"); }
   if (!h.man) return; i64 aim = 1000000000ll / std::max(20, game_fps()) * 8 / 10;
-  if (h.of != tid[0]) { if (h.s) h.close(h.s); int32_t id[2] = {tid[0], tid[1]}; h.s = h.create(h.man, id, 2, aim); h.of = tid[0]; h.aim = aim; if (!h.s) rlog("no performance hint session"); } if (!h.s) return;
+  if (h.of != tid[0]) { if (h.s) h.close(h.s); int32_t id[2] = {tid[0], tid[1]}; h.s = h.create(h.man, id, id[0] == id[1] ? 1 : 2, aim);  // DXVK: one thread does both h.of = tid[0]; h.aim = aim; rlog(h.s ? "performance hints on" : "no performance hint session"); } if (!h.s) return;
   if (h.aim != aim) { h.aim = aim; h.target(h.s, aim); } i64 took = (i64)(std::max(g_msGame.load(), g_msDraw.load()) * 1e6f); if (took > 0) h.report(h.s, took);
 }
 #include <sys/mman.h>
