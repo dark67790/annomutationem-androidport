@@ -101,7 +101,7 @@ void os_busy(int who) {
   struct Hint { void* (*create)(void*, const int32_t*, size_t, int64_t) = nullptr; int (*target)(void*, int64_t) = nullptr; int (*report)(void*, int64_t) = nullptr; void (*close)(void*) = nullptr; void* man = nullptr; void* s = nullptr; int of = 0; i64 aim = 0; }; static Hint h; static bool once;
   if (!once) { once = true; void* l = dlopen("libandroid.so", RTLD_NOW); auto g = l ? (void* (*)())dlsym(l, "APerformanceHint_getManager") : nullptr; if (g) { h.create = (decltype(h.create))dlsym(l, "APerformanceHint_createSession"); h.target = (decltype(h.target))dlsym(l, "APerformanceHint_updateTargetWorkDuration"); h.report = (decltype(h.report))dlsym(l, "APerformanceHint_reportActualWorkDuration"); h.close = (decltype(h.close))dlsym(l, "APerformanceHint_closeSession"); if (h.create && h.target && h.report && h.close) h.man = g(); } rlog("performance hints: %s", h.man ? "yes" : "no"); }
   if (!h.man) return; i64 aim = 1000000000ll / std::max(20, game_fps()) * 8 / 10;
-  if (h.of != tid[0]) { if (h.s) h.close(h.s); int32_t id[2] = {tid[0], tid[1]}; h.s = h.create(h.man, id, id[0] == id[1] ? 1 : 2, aim);  // DXVK: one thread does both h.of = tid[0]; h.aim = aim; rlog(h.s ? "performance hints on" : "no performance hint session"); } if (!h.s) return;
+  if (h.of != tid[0]) { if (h.s) h.close(h.s); int32_t id[2] = {tid[0], tid[1]}; h.s = h.create(h.man, id, id[0] == id[1] ? 1 : 2, aim);  /* DXVK: one thread does both */ h.of = tid[0]; h.aim = aim; rlog("%s", h.s ? "performance hints on" : "no performance hint session"); } if (!h.s) return;
   if (h.aim != aim) { h.aim = aim; h.target(h.s, aim); } i64 took = (i64)(std::max(g_msGame.load(), g_msDraw.load()) * 1e6f); if (took > 0) h.report(h.s, took);
 }
 #include <sys/mman.h>
